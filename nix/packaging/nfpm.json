@@ -1,0 +1,30 @@
+{
+  "name": "lumo",
+  "version": "@VERSION@",
+  "arch": "@ARCH@",
+  "license": "GPL-3.0-or-later",
+  "section": "devel",
+  "priority": "optional",
+  "maintainer": "Lumo Code <lumo@proton.ch>",
+  "homepage": "https://gitlab.protontech.ch/lumo/lumo-code",
+  "depends": @DEPENDS@,
+  "suggests": @SUGGESTS@,
+  "contents": [
+    {
+      "src": "./root/lumo",
+      "dst": "/usr/bin/lumo",
+      "file_info": { "mode": 493 }
+    },
+    {
+      "src": "./root/LICENSE",
+      "dst": "/usr/share/doc/lumo/LICENSE",
+      "file_info": { "mode": 420 }
+    },
+    {
+      "src": @NOTICE@,
+      "dst": "/usr/share/doc/lumo/README.packaging",
+      "file_info": { "mode": 420 }
+    }
+  ],
+  "description": @DESCRIPTION@
+}

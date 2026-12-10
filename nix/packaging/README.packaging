@@ -1,0 +1,16 @@
+Lumo Code is managed by the system package manager on this machine.
+
+Upgrades go through the package manager:
+
+  apt-get install --only-upgrade lumo    # Debian/Ubuntu
+  dnf upgrade lumo                       # Fedora/RHEL
+
+`lumo update` refuses to touch /usr/bin/lumo, and so do install.sh and update.sh:
+putting a binary of your own over it -- which only an elevated run could do --
+would leave the installed file disagreeing with the package database. To run a
+newer build beside the package, install one to ~/.local/bin and put that ahead of
+/usr/bin on PATH.
+
+Per-user state (~/.lumo, or $LUMO_HOME) is never touched by packaging and
+survives upgrades. Credentials stay in the OS credential store, so an
+upgrade does not sign you out.

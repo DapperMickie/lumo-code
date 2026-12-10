@@ -1,0 +1,32 @@
+[package]
+name = "lumo-auth"
+version.workspace = true
+description = "Proton sign-in (session fork) and zero-access sync of Lumo Code sessions to the user's Lumo account"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+hex.workspace = true
+lumo-account.workspace = true
+lumo-crypto.workspace = true
+lumo-trace.workspace = true
+proton-crypto-account.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }

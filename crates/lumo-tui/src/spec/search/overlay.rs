@@ -1,0 +1,5 @@
+//! Spec: The search overlay.
+//!
+//! Step parsers live in the parent module, shared by every search feature.
+
+spedri::scenarios!();

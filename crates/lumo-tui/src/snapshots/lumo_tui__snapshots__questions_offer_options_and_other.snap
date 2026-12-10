@@ -1,0 +1,23 @@
+---
+source: crates/lumo-tui/src/snapshots.rs
+expression: t.text()
+---
+[Version]   Lumo Code X.Y.Z
+[Model]     lumo-lite · lumo · U2L-encrypted to Lumo
+[Privacy]   off · /privacy on to mask personal data
+[Project]   /work/demo
+[Session]   0f1e2d3c · signed with a1b2c3d4
+[Context]   none yet · /memory /skills /extensions
+[Keys]      /help · @ files · ctrl+v image · shift+tab mode · ctrl+c exit
+╭─ Lumo asks · 1 of 2 ──────────────────────────────────────────────────────────
+│ Which Jira projects should the hunt watch?
+│ pick any number
+│   1. [x] LUMO · Lumo web (412 open)
+│   2. [ ] ANDR · Android (87 open)
+│ ❯ Other: only bugs▏
+╰─ ↑↓ move · space select · enter confirm · shift+enter new line · esc skip
+
+────────────────────────────────────────────────────────────────────────────────
+› answer the question above
+────────────────────────────────────────────────────────────────────────────────
+lumo-lite · ask · 🔒 U2L · ⛓ 0                            shift+tab mode · /help

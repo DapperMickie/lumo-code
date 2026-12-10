@@ -1,0 +1,25 @@
+---
+source: crates/lumo-tui/src/snapshots.rs
+expression: t.text()
+---
+[Version]   Lumo Code X.Y.Z
+[Model]     lumo-lite · lumo · U2L-encrypted to Lumo
+[Privacy]   off · /privacy on to mask personal data
+[Project]   /work/demo
+[Session]   0f1e2d3c · signed with a1b2c3d4
+[Context]   none yet · /memory /skills /extensions
+[Keys]      /help · @ files · ctrl+v image · shift+tab mode · ctrl+c exit
+
+Hunt  ○ stopped · `lumo hunt start` runs it in the background
+  ○ shop-web       sentry · list_issues · every 15m · not polled yet
+  ○ shop-api-logs  grafana · query_loki_logs · every 1h · not polled yet
+  ! hunt.json isn't trusted yet, so it won't run: review it, then `lumo trust`
+
+  Nothing open. All quiet.
+
+  `lumo hunt page` opens the page · /hunt <what to change> has me change it
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+› █ask Lumo to do something…
+────────────────────────────────────────────────────────────────────────────────────────────────────
+lumo-lite · ask · 🔒 U2L · ⛓ 0                                                shift+tab mode · /help

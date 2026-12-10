@@ -1,0 +1,77 @@
+![Splash Screen](docs/img/splash.png)
+
+# Lumo Code
+
+A privacy-first coding agent for your terminal, built on [Proton Lumo](https://lumo.proton.me).
+It reads your code, edits files and runs commands, asking you first before it does anything
+risky.
+
+- **Private by design.** With Lumo, every request (prompts, code, tool calls, pasted images) is
+  encrypted on your machine for Lumo's inference servers, so nothing in between can read it. The
+  inference servers keep no logs. Sign in with `lumo login` and each session is also saved to
+  your Lumo account with zero-access encryption. See
+  [Lumo's security model](https://proton.me/blog/lumo-security-model).
+- **Privacy mode masks personal data.** With `/privacy on`, emails, phone numbers, cards, keys
+  and the terms you list are swapped for placeholders before a request leaves your computer
+  ([more](docs/kb/privacy.md)).
+- **You can see what changed.** **ctrl+r** opens a review of everything the session changed,
+  with diffs and line comments that go back to the agent.
+- **You can prove what happened.** Every session is a hash-chained, signed trace that
+  `lumo verify` checks ([more](docs/kb/verify-and-review.md)).
+- **It connects to your tools.** [MCP servers](docs/kb/mcp.md) for Slack, Jira, GitHub, Sentry,
+  Proton Mail and more, plus skills, hooks and [plugins](docs/kb/plugins.md).
+
+A minute of it, from approving an edit to a 2 a.m. crash that Sentry and Grafana both report,
+grouped into one alert and a draft merge request by morning:
+
+[![Lumo Code in a minute: click to watch](docs/img/lumo-code-video.png)](docs/video/lumo-code.mp4)
+
+It also works with any OpenAI-compatible endpoint (OpenAI, OpenRouter, Ollama, LM Studio, …);
+see [other models](docs/kb/other-models.md).
+
+## Install
+
+On macOS (Apple silicon or Intel) and Linux (x86_64 or arm64):
+
+```sh
+curl -fsSL https://lumo.protondownload.com/code/latest/install.sh | sh
+```
+
+On Windows (x64, or Arm through emulation), in PowerShell:
+
+```powershell
+irm https://lumo.protondownload.com/code/latest/install.ps1 | iex
+```
+
+The installers download the latest release for your platform, check its SHA-256 checksum, and
+put `lumo` in `~/.local/bin`, or `%LOCALAPPDATA%\Programs\lumo` on Windows. `LUMO_VERSION=0.2.0`
+installs a particular release, and `LUMO_INSTALL_DIR` changes where it goes. The Linux builds are
+static, so they run on any distribution.
+
+To update, run `lumo update` (`--check` only says whether there's a newer version).
+
+## Quick start
+
+```sh
+# The first `lumo` signs you in with your Proton account in the browser, then starts.
+lumo
+
+# One-shot, for scripts and CI, with an API key made with `lumo keys create`.
+export LUMO_API_KEY=...
+lumo -p "summarise src/"
+```
+
+Run `lumo` from the root of the project you want to work on (or pass `-C <dir>`). The agent can
+only read and write inside that directory. `lumo --help` lists every command and option.
+
+## Documentation
+
+The [help articles](docs/kb/README.md) cover installing, signing in, permissions, sessions and
+sync, privacy, verifying, customising, other models and troubleshooting.
+
+## Building from source
+
+It isn't possible to build Lumo Code from this repository yet. It depends on crates from
+Proton's internal Rust registry (`spedri`, `proton-foundation-search` and Proton's crypto
+crates), which can't be reached from outside Proton. We plan to release them soon, and this
+section will then say how to build. Until then, install a release with the installers above.

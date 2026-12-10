@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>Hunt · Lumo Code</title>
+<link rel="icon" href="/cat.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/presets.js" defer></script>
+<script src="/app.js" defer></script>
+<script src="/guide.js" defer></script>
+</head>
+<body>
+<header class="nav">
+  <a class="brand" id="home" href="/" title="All projects"><img class="navcat" src="/cat.svg" alt=""> Lumo Code <span class="slash">/</span> Hunt</a>
+  <span id="project" class="project"></span>
+  <nav id="views" class="views" aria-label="What to show" hidden>
+    <button type="button" data-view="monitor" aria-pressed="true">Problems</button>
+    <button type="button" data-view="discover" aria-pressed="false">Discover</button>
+  </nav>
+  <div class="nav-right">
+    <span id="status" class="badge"></span>
+    <button id="theme" class="ghost-btn" type="button" title="Theme: follow the system, light or dark"></button>
+    <button id="setup-btn" class="pixel-btn small" type="button">Setup</button>
+  </div>
+</header>
+<div id="notice" class="notice" hidden></div>
+
+<main id="monitor">
+  <section class="stats">
+    <div id="stats" class="stat-cards"></div>
+    <details id="activity" class="panel activity" hidden></details>
+  </section>
+  <section id="asks" class="asks" hidden></section>
+  <section id="fixing" class="fixing" hidden></section>
+  <div id="empty-hero" hidden></div>
+  <section id="sources-panel" class="panel sources-panel">
+    <div class="list-head">
+      <h2><span class="h-num">01</span>Sources</h2>
+      <p id="alerts-line" class="hint alerts-line"></p>
+      <button id="sources-toggle" class="ghost-btn small" type="button" aria-controls="sources"></button>
+    </div>
+    <ul id="sources" class="sources"></ul>
+  </section>
+  <div id="board" class="board">
+    <aside>
+      <section class="panel">
+        <div class="list-head">
+          <h2><span class="h-num">02</span>Incidents</h2>
+          <div id="filters" class="tabs" role="tablist">
+            <button type="button" data-filter="open" aria-selected="true">Open</button>
+            <button type="button" data-filter="muted" aria-selected="false">Muted</button>
+            <button type="button" data-filter="resolved" aria-selected="false">Resolved</button>
+            <button type="button" data-filter="all" aria-selected="false">All</button>
+          </div>
+        </div>
+        <div id="shows" class="shows" role="group" aria-label="Show"></div>
+        <div id="timeline" class="tl" hidden></div>
+        <ul id="incidents" class="incidents"></ul>
+      </section>
+    </aside>
+    <article id="detail" class="panel detail"></article>
+  </div>
+</main>
+
+<main id="discover" hidden>
+  <section class="stats">
+    <div id="d-stats" class="stat-cards"></div>
+  </section>
+  <div class="board">
+    <aside>
+      <section class="panel">
+        <div class="list-head">
+          <h2><span class="h-num">01</span>Themes</h2>
+          <div id="d-filters" class="tabs" role="tablist">
+            <button type="button" data-filter="live" aria-selected="true">Live</button>
+            <button type="button" data-filter="briefed" aria-selected="false">Briefs</button>
+            <button type="button" data-filter="bet" aria-selected="false">Bets</button>
+            <button type="button" data-filter="done" aria-selected="false">Done</button>
+            <button type="button" data-filter="all" aria-selected="false">All</button>
+          </div>
+        </div>
+        <p id="d-bar" class="hint d-bar"></p>
+        <ul id="themes" class="incidents"></ul>
+      </section>
+    </aside>
+    <article id="d-detail" class="panel detail"></article>
+  </div>
+</main>
+
+<main id="setup" class="wizard" hidden></main>
+
+<footer class="footer">Served by <code>lumo hunt</code> on 127.0.0.1. Only you can open this page.</footer>
+</body>
+</html>

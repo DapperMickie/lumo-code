@@ -1,0 +1,672 @@
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use lumo_llm::ToolSpec;
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+use crate::compress::{OutputStore, compress};
+use crate::path::{relative, resolve};
+use crate::shell::{self, Verdict};
+use crate::{Detail, Effect, Tool, ToolContext, ToolOutput, str_arg, tail};
+
+const DEFAULT_TIMEOUT_MS: u64 = 120_000;
+const MAX_TIMEOUT_MS: u64 = 600_000;
+const CAPTURE_LIMIT: usize = 4 * 1024 * 1024;
+const MODEL_OUTPUT_LIMIT: usize = 30_000;
+const DISPLAY_OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// Runs commands. With `outputs`, long output is shortened for the model (see [`compress`]) and
+/// kept whole for `bash__output`.
+#[derive(Default)]
+pub struct BashRun {
+    pub outputs: Option<Arc<OutputStore>>,
+}
+
+impl Tool for BashRun {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "bash__run".into(),
+            description: if self.outputs.is_some() {
+                "Run a shell command in the workspace (bash -c) and return its exit code, stdout and stderr. \
+                Use for builds, tests, git and other local CLI tools, not to read, search or change files \
+                (the filesystem__ tools do that, and commands that write workspace files are refused) \
+                and not for network requests (web__fetch does those). \
+                Commands are non-interactive (stdin is closed). Long output is shortened: repeated and progress lines are collapsed (errors and warnings are \
+                always kept) and only the last 30k characters are shown; bash__output reads the full output."
+            } else {
+                "Run a shell command in the workspace (bash -c) and return its exit code, stdout and stderr. \
+                Use for builds, tests, git and other local CLI tools, not to read, search or change files \
+                (the filesystem__ tools do that, and commands that write workspace files are refused) \
+                and not for network requests (web__fetch does those). \
+                Commands are non-interactive (stdin is closed). Long output is truncated to the last 30k characters."
+            }
+            .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "The shell command to execute" },
+                    "timeout": { "type": "integer", "description": "Timeout in milliseconds (default 120000, max 600000)" },
+                    "cwd": { "type": "string", "description": "Working directory inside the workspace (default: root)" }
+                },
+                "required": ["command"]
+            }),
+        }
+    }
+
+    fn effect(&self) -> Effect {
+        Effect::Execute
+    }
+
+    fn title(&self, args: &Value) -> String {
+        args.get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("?")
+            .to_string()
+    }
+
+    fn place(&self, args: &Value, root: &std::path::Path) -> Option<String> {
+        let cwd = args.get("cwd").and_then(Value::as_str)?;
+        // One that doesn't resolve fails when run, as before.
+        let at = resolve(root, cwd).ok()?;
+        (at != resolve(root, ".").ok()?).then(|| relative(root, &at))
+    }
+
+    fn refuse(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
+        // Only writes are refused. A command that just reads or searches runs, with a note after
+        // it (`hint`): refusing cost the agent a step per command, and the answer was one rerun
+        // away.
+        match shell::check(str_arg(args, "command").ok()?, &ctx.root) {
+            Verdict::Refuse(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    fn hint(&self, args: &Value, ctx: &ToolContext) -> Option<String> {
+        match shell::check(str_arg(args, "command").ok()?, &ctx.root) {
+            Verdict::Reads(how) | Verdict::Fetches(how) => Some(how.to_string()),
+            _ => None,
+        }
+    }
+
+    fn scratch(&self, args: &Value, _ctx: &ToolContext) -> Vec<std::path::PathBuf> {
+        let Ok(command) = str_arg(args, "command") else {
+            return Vec::new();
+        };
+        let mut paths: Vec<_> = (shell::scratch_targets(command).iter())
+            .filter_map(|p| crate::path::new_scratch_path(p))
+            .collect();
+        paths.dedup();
+        paths
+    }
+
+    fn run<'a>(&'a self, args: Value, ctx: &'a ToolContext) -> BoxFuture<'a, ToolOutput> {
+        async move {
+            run(&args, ctx, self.outputs.as_deref())
+                .await
+                .unwrap_or_else(ToolOutput::error)
+        }
+        .boxed()
+    }
+}
+
+/// `bash__output`: page or search the full output of an earlier `bash__run`.
+pub struct BashOutput {
+    pub outputs: Arc<OutputStore>,
+}
+
+impl Tool for BashOutput {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "bash__output".into(),
+            description:
+                "Read the full output of an earlier bash__run whose output was shortened, \
+                by the id it gave. Optionally only the lines containing `grep` (case-insensitive), \
+                or from line `from_line` on. Returns at most 30k characters per call."
+                    .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "The output id bash__run gave" },
+                    "grep": { "type": "string", "description": "Only lines containing this text" },
+                    "from_line": { "type": "integer", "description": "First line to return, from 1 (default 1)" }
+                },
+                "required": ["id"]
+            }),
+        }
+    }
+
+    fn effect(&self) -> Effect {
+        Effect::Read
+    }
+
+    fn concurrent(&self) -> bool {
+        true
+    }
+
+    fn title(&self, args: &Value) -> String {
+        let id = args.get("id").and_then(Value::as_u64).unwrap_or(0);
+        match args.get("grep").and_then(Value::as_str) {
+            Some(g) => format!("output #{id} · lines with “{g}”"),
+            None => format!("output #{id}"),
+        }
+    }
+
+    fn run<'a>(&'a self, args: Value, _ctx: &'a ToolContext) -> BoxFuture<'a, ToolOutput> {
+        async move {
+            read_output(&self.outputs, &args, "run the command again")
+                .unwrap_or_else(ToolOutput::error)
+        }
+        .boxed()
+    }
+}
+
+/// Lines of the kept output `args["id"]`: those containing `args["grep"]`, or from
+/// `args["from_line"]` on, at most 30k characters. `again` says how to get it back once it's
+/// no longer kept.
+pub fn read_output(outputs: &OutputStore, args: &Value, again: &str) -> Result<ToolOutput, String> {
+    let id = args
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or("missing integer argument `id`")?;
+    let text = outputs.get(id).ok_or_else(|| {
+        format!("output #{id} is no longer kept (only the last few are); {again}")
+    })?;
+    let grep = args
+        .get("grep")
+        .and_then(Value::as_str)
+        .map(str::to_lowercase);
+    let from = args
+        .get("from_line")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1) as usize;
+    let total = text.lines().count();
+    let mut out = String::new();
+    let mut last = from.saturating_sub(1);
+    let mut shown = 0;
+    for (n, line) in text.lines().enumerate().skip(from - 1) {
+        if grep
+            .as_ref()
+            .is_some_and(|g| !line.to_lowercase().contains(g))
+        {
+            continue;
+        }
+        if out.len() + line.len() > MODEL_OUTPUT_LIMIT {
+            break;
+        }
+        out.push_str(&format!("{}: {line}\n", n + 1));
+        last = n + 1;
+        shown += 1;
+    }
+    let mut content = format!("Output #{id}: {total} lines.\n{out}");
+    if last < total && grep.is_none() {
+        content.push_str(&format!(
+            "[lines {from}–{last} of {total}; call again with from_line {} for more]\n",
+            last + 1
+        ));
+    }
+    let summary = match &grep {
+        Some(_) => format!("{shown} matching lines"),
+        None => format!("lines {from}–{last} of {total}"),
+    };
+    Ok(ToolOutput::ok(content, summary))
+}
+
+pub(crate) async fn read_capped<R: AsyncRead + Unpin>(mut r: R) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match r.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                out.extend_from_slice(&buf[..n]);
+                if out.len() > CAPTURE_LIMIT {
+                    out.drain(..out.len() - CAPTURE_LIMIT);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A command that runs `script` in bash, or `sh` without it. On Windows that's Git for Windows'
+/// bash, and PowerShell when Git isn't installed.
+pub fn shell_command(script: &str) -> tokio::process::Command {
+    let (program, flags) = shell();
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(*flags).arg(script);
+    cmd
+}
+
+#[cfg(not(windows))]
+fn shell() -> &'static (std::path::PathBuf, &'static [&'static str]) {
+    static SHELL: std::sync::OnceLock<(std::path::PathBuf, &[&str])> = std::sync::OnceLock::new();
+    SHELL.get_or_init(|| {
+        let bash = std::path::Path::new("/bin/bash");
+        let program = if bash.exists() {
+            bash
+        } else {
+            std::path::Path::new("/bin/sh")
+        };
+        (program.to_path_buf(), &["-c"])
+    })
+}
+
+#[cfg(windows)]
+fn shell() -> &'static (std::path::PathBuf, &'static [&'static str]) {
+    static SHELL: std::sync::OnceLock<(std::path::PathBuf, &[&str])> = std::sync::OnceLock::new();
+    SHELL.get_or_init(|| {
+        git_bash().map_or_else(
+            || {
+                (
+                    "powershell.exe".into(),
+                    &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"][..],
+                )
+            },
+            |bash| (bash, &["-c"][..]),
+        )
+    })
+}
+
+/// Git for Windows' bash. Not whatever `bash.exe` is first on PATH: in System32 that's WSL's,
+/// which runs commands in a Linux VM, away from this checkout's Windows paths.
+#[cfg(windows)]
+fn git_bash() -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    let from_git = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .find(|d| d.join("git.exe").is_file())
+            .and_then(|d| d.parent().map(|git| git.join("bin").join("bash.exe")))
+    });
+    let installed = ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|base| {
+            let base = PathBuf::from(base);
+            [base.join("Git"), base.join("Programs").join("Git")]
+        })
+        .map(|git| git.join("bin").join("bash.exe"));
+    from_git
+        .into_iter()
+        .chain(installed)
+        .find(|p: &PathBuf| Path::is_file(p))
+}
+
+/// Run `cmd` in a session of its own, with no controlling terminal.
+/// It can then neither read the terminal nor take it over: an interactive shell
+/// (`zsh -ic …`) made itself the terminal's foreground group, and once it exited Lumo read the
+/// terminal from the background and was stopped (SIGTTIN), leaving it in raw mode. A command
+/// that asks on `/dev/tty` (an ssh password, sudo) fails at once rather than waiting out its
+/// timeout. A session's leader leads its process group too, so [`kill_group`] still reaches
+/// everything it started.
+pub fn detach(cmd: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    // SAFETY: the closure runs in the child between fork and exec, and calls only setsid, which
+    // is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+#[cfg(unix)]
+pub(crate) fn kill_group(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn kill_group(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn kill_group(_pid: Option<u32>) {}
+
+async fn run(
+    args: &Value,
+    ctx: &ToolContext,
+    outputs: Option<&OutputStore>,
+) -> Result<ToolOutput, String> {
+    let command = str_arg(args, "command")?;
+    let timeout = args
+        .get("timeout")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_TIMEOUT_MS)
+        .clamp(1000, MAX_TIMEOUT_MS);
+    let cwd = match args.get("cwd").and_then(Value::as_str) {
+        Some(c) => resolve(&ctx.root, c)?,
+        None => resolve(&ctx.root, ".")?,
+    };
+
+    let mut signed = (crate::co_author::enabled())
+        .then(|| shell::with_trailer(command, crate::co_author::TRAILER))
+        .flatten();
+    if signed.is_some() && !crate::co_author::git_supports_trailer().await {
+        signed = None;
+    }
+    let mut cmd = shell_command(signed.as_deref().unwrap_or(command));
+    cmd.current_dir(&cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("LUMO_CODE", "1")
+        .env("PAGER", "cat")
+        .env("GIT_PAGER", "cat")
+        .kill_on_drop(true);
+    detach(&mut cmd);
+
+    let started = Instant::now();
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to start shell: {e}"))?;
+    let pid = child.id();
+    let stdout = child.stdout.take().ok_or("couldn't read its output")?;
+    let stderr = child.stderr.take().ok_or("couldn't read its errors")?;
+    let stdout = tokio::spawn(read_capped(stdout));
+    let stderr = tokio::spawn(read_capped(stderr));
+
+    enum End {
+        Exited(std::process::ExitStatus),
+        TimedOut,
+        Cancelled,
+    }
+    let end = tokio::select! {
+        status = child.wait() => End::Exited(status.map_err(|e| e.to_string())?),
+        _ = tokio::time::sleep(Duration::from_millis(timeout)) => End::TimedOut,
+        _ = ctx.cancel.cancelled() => End::Cancelled,
+    };
+    if !matches!(end, End::Exited(_)) {
+        kill_group(pid);
+        let _ = child.kill().await;
+    }
+    let out = String::from_utf8_lossy(&stdout.await.unwrap_or_default()).into_owned();
+    let err = String::from_utf8_lossy(&stderr.await.unwrap_or_default()).into_owned();
+    let elapsed = started.elapsed();
+
+    let mut combined = out.clone();
+    if !err.is_empty() {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&err);
+    }
+    let (status_line, code, is_error) = match end {
+        End::Exited(s) => match s.code() {
+            Some(c) => (format!("exit {c}"), Some(c), c != 0),
+            None => ("killed by signal".to_string(), None, true),
+        },
+        End::TimedOut => (
+            format!("timed out after {}", crate::human_elapsed(timeout / 1000)),
+            None,
+            true,
+        ),
+        End::Cancelled => ("interrupted".to_string(), None, true),
+    };
+
+    let mut content = String::new();
+    content.push_str(&format!(
+        "Exit code: {}\n",
+        code.map_or_else(|| status_line.clone(), |c| c.to_string())
+    ));
+    let mut dropped = 0;
+    let mut truncated = false;
+    let mut saved = 0;
+    for (label, text) in [("stdout", &out), ("stderr", &err)] {
+        if text.is_empty() {
+            continue;
+        }
+        let (short, n) = match outputs {
+            Some(_) => compress(text),
+            None => (text.clone(), 0),
+        };
+        dropped += n;
+        let (t, cut) = tail(&short, MODEL_OUTPUT_LIMIT);
+        saved += tail(text, MODEL_OUTPUT_LIMIT)
+            .0
+            .len()
+            .saturating_sub(t.len());
+        truncated |= cut;
+        content.push_str(&format!("<{label}>\n"));
+        if cut {
+            content.push_str("[... earlier output truncated ...]\n");
+        }
+        content.push_str(&t);
+        if !t.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push_str(&format!("</{label}>\n"));
+    }
+    if let Some(store) = outputs
+        && (dropped > 0 || truncated)
+    {
+        let id = store.keep(&combined);
+        let what = match (dropped, truncated) {
+            (0, _) => "cut to its end".to_string(),
+            (n, false) => format!("shortened ({n} repeated or progress lines collapsed)"),
+            (n, true) => {
+                format!("shortened ({n} repeated or progress lines collapsed, then cut to its end)")
+            }
+        };
+        let note = format!(
+            "[The output was {what}. The full output is id {id}: read it with bash__output.]\n"
+        );
+        saved = saved.saturating_sub(note.len());
+        content.push_str(&note);
+    }
+
+    let (display, _) = tail(&combined, DISPLAY_OUTPUT_LIMIT);
+    Ok(ToolOutput {
+        content,
+        is_error,
+        summary: format!(
+            "{status_line} · {}",
+            crate::human_duration(elapsed.as_secs_f64())
+        ),
+        detail: (!display.is_empty()).then_some(Detail::Output(display)),
+        files: vec![],
+        saved,
+        traces: vec![],
+        untrusted: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_util::sync::CancellationToken;
+
+    /// A project folder, with a Lumo home of the test's own: running a command reads the home's
+    /// config.json (the co-author setting).
+    struct Project {
+        dir: tempfile::TempDir,
+        _home: crate::testing::TestHome,
+    }
+
+    impl Project {
+        fn path(&self) -> &std::path::Path {
+            self.dir.path()
+        }
+    }
+
+    fn ctx() -> (Project, ToolContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = ToolContext {
+            root: dir.path().to_path_buf(),
+            cancel: CancellationToken::new(),
+            progress: None,
+            allowed_by_rule: false,
+            session: None,
+        };
+        (
+            Project {
+                dir,
+                _home: crate::testing::test_home(),
+            },
+            c,
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commands_run_in_a_session_of_their_own() {
+        // A pid that IS its own session id is a session leader: by definition it
+        // has no controlling terminal to read or take over. getsid(2) states that
+        // in one call, on every unix. (An earlier version also probed
+        // `exec 3</dev/tty`, but that relies on the node existing: where it is
+        // absent -- a nix build sandbox -- dash treats the failed redirect as
+        // fatal and never reaches the `|| echo none` fallback, so the probe
+        // tested the environment rather than the code under test.)
+        //
+        // The child sleeps so it cannot exit between spawn and the check: an
+        // exited pid makes getsid fail with ESRCH, which a parent-side
+        // short-lived-child assertion would race on a loaded machine.
+        let mut cmd = shell_command("sleep 2");
+        cmd.kill_on_drop(true);
+        detach(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id().unwrap() as libc::pid_t;
+        // SAFETY: getsid only reads the process table.
+        assert_eq!(
+            unsafe { libc::getsid(pid) },
+            pid,
+            "child {pid} should lead its own session (getsid returned {})",
+            unsafe { libc::getsid(pid) }
+        );
+        child.kill().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn runs_and_reports_exit() {
+        let (_d, c) = ctx();
+        let o = BashRun::default()
+            .run(json!({"command": "echo hi; echo oops >&2; exit 3"}), &c)
+            .await;
+        assert!(o.is_error);
+        assert!(o.summary.starts_with("exit 3"));
+        assert!(o.content.contains("<stdout>\nhi\n</stdout>"));
+        assert!(o.content.contains("<stderr>\noops\n</stderr>"));
+    }
+
+    #[tokio::test]
+    async fn reading_a_file_runs_with_a_note_and_writing_one_is_refused() {
+        let (d, c) = ctx();
+        std::fs::write(d.path().join("a.txt"), "hello\n").unwrap();
+        let cat = json!({"command": "cat a.txt"});
+        let o = BashRun::default().run(cat.clone(), &c).await;
+        assert!(o.content.contains("hello"));
+        // The agent adds the hint as a note after the output.
+        let hint = BashRun::default().hint(&cat, &c).unwrap_or_default();
+        assert!(hint.contains("filesystem__fs_read"), "{hint}");
+
+        let bash = BashRun::default();
+        assert!(
+            bash.refuse(&json!({"command": "echo x > a.txt"}), &c)
+                .is_some()
+        );
+        assert!(
+            bash.refuse(&json!({"command": "cargo test 2>&1"}), &c)
+                .is_none()
+        );
+
+        // A read runs, every time, with a note about the better tool.
+        let read = json!({"command": "grep -n hello a.txt"});
+        for _ in 0..2 {
+            assert!(bash.refuse(&read, &c).is_none());
+            let o = bash.run(read.clone(), &c).await;
+            assert!(!o.content.contains("refused"), "{}", o.content);
+            let hint = bash.hint(&read, &c).unwrap_or_default();
+            assert!(hint.contains("filesystem__fs_search"), "{hint}");
+        }
+        let piped = json!({"command": "cargo test 2>&1 | grep FAIL"});
+        assert!(bash.refuse(&piped, &c).is_none() && bash.hint(&piped, &c).is_none());
+    }
+
+    #[tokio::test]
+    async fn timeout_kills() {
+        let (_d, c) = ctx();
+        let t = Instant::now();
+        let o = BashRun::default()
+            .run(json!({"command": "sleep 30", "timeout": 1000}), &c)
+            .await;
+        assert!(o.is_error && o.summary.starts_with("timed out"));
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn cancel_interrupts() {
+        let (_d, c) = ctx();
+        let cancel = c.cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancel.cancel();
+        });
+        let o = BashRun::default()
+            .run(json!({"command": "sleep 30"}), &c)
+            .await;
+        assert_eq!(o.summary.split(" · ").next(), Some("interrupted"));
+    }
+
+    #[tokio::test]
+    async fn shortens_noisy_output_and_keeps_it_whole() {
+        let (_d, c) = ctx();
+        let outputs = Arc::new(OutputStore::default());
+        let bash = BashRun {
+            outputs: Some(outputs.clone()),
+        };
+        let o = bash
+            .run(
+                json!({"command": "for i in $(seq 1 200); do echo \"09:00:$i INFO tick $i\"; done; echo 'ERROR boom'"}),
+                &c,
+            )
+            .await;
+        assert!(
+            o.content.contains("[… 198 more lines like this]"),
+            "{}",
+            o.content
+        );
+        assert!(o.content.contains("ERROR boom"));
+        assert!(o.content.contains("The full output is id 1"));
+        assert!(o.saved > 3000, "{}", o.saved);
+        let Some(Detail::Output(shown)) = &o.detail else {
+            panic!("no detail");
+        };
+        assert_eq!(shown.lines().count(), 201, "the user sees all of it");
+
+        let read = BashOutput { outputs };
+        let r = read.run(json!({"id": 1, "grep": "tick 150"}), &c).await;
+        assert!(
+            r.content.contains("150: 09:00:150 INFO tick 150"),
+            "{}",
+            r.content
+        );
+        let r = read.run(json!({"id": 1, "from_line": 200}), &c).await;
+        assert!(
+            r.content
+                .ends_with("200: 09:00:200 INFO tick 200\n201: ERROR boom\n"),
+            "{}",
+            r.content
+        );
+        assert!(read.run(json!({"id": 9}), &c).await.is_error);
+    }
+}

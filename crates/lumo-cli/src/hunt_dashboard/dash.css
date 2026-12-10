@@ -1,0 +1,15 @@
+.projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 22px; }
+.proj h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.proj .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.proj .head .badge { margin-left: auto; }
+.proj .path { margin: 2px 0 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.proj .counts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.proj .line { margin: 6px 0; font-size: 13px; color: var(--fg-2); }
+.proj .line.bad { color: var(--err); }
+.proj ul { list-style: none; margin: 8px 0; padding: 0; }
+.proj li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-top: 1px dashed var(--rule); font-size: 13px; }
+.proj li .title { overflow-wrap: anywhere; }
+.proj li .when { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.proj .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.empty { grid-column: 1 / -1; text-align: center; padding: 40px 18px; }
+.empty code { display: inline-block; margin: 6px 0; }

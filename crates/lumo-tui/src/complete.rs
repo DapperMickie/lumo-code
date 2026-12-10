@@ -1,0 +1,718 @@
+//! Completion popup for `@file` mentions and `/commands`.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const MAX_ITEMS: usize = 8;
+/// Rows the completion menu's slot: at most this many, fewer on a terminal too short for them. A
+/// menu that grew and shrank with each keystroke dragged the prompt up and down as it did.
+pub const MENU_ROWS: usize = 6;
+const MAX_FILES: usize = 50_000;
+
+/// (name, argument hint, description)
+/// Grouped: this conversation, sessions, changes, what Lumo knows, then (after the front end's
+/// commands and prompt templates) the `LAST` ones.
+pub const COMMANDS: &[(&str, &str, &str)] = &[
+    ("/help", "", "keys and commands"),
+    // This conversation.
+    (
+        "/model",
+        "[name]",
+        "list the models, or switch (tab completes)",
+    ),
+    (
+        "/mode",
+        "[ask|auto-edit|plan|yolo]",
+        "permission mode (shift+tab cycles)",
+    ),
+    (
+        "/terse",
+        "[on|off]",
+        "short replies, to save tokens (on by default)",
+    ),
+    (
+        "/privacy",
+        "[on|off]",
+        "mask personal data (emails, cards, keys…) before it's sent",
+    ),
+    (
+        "/image",
+        "<path>",
+        "attach an image file (or paste one with ctrl+v)",
+    ),
+    (
+        "/compact",
+        "[instructions]",
+        "summarise the older conversation to free up context",
+    ),
+    ("/usage", "", "tokens used and Lumo limits remaining"),
+    // Sessions.
+    ("/sessions", "", "list sessions for this project"),
+    (
+        "/rename",
+        "[name | -]",
+        "name this session, or show its name (- clears it)",
+    ),
+    (
+        "/peers",
+        "[accept|hold|refuse]",
+        "list the other Lumo Code sessions, or choose what their messages do",
+    ),
+    (
+        "/tree",
+        "",
+        "show this project's sessions and their branches",
+    ),
+    (
+        "/search",
+        "[query]",
+        "search files and contents, and annotate what you find (ctrl+f)",
+    ),
+    ("/fork", "", "branch this conversation into a new session"),
+    (
+        "/rewind",
+        "[n]",
+        "branch from before your last (or nth-last) message",
+    ),
+    // Changes and the record of them.
+    (
+        "/review",
+        "",
+        "review every change this session made (ctrl+r)",
+    ),
+    (
+        "/verify",
+        "",
+        "verify the signed hash chain and written files",
+    ),
+    ("/trace", "", "show where this session's trace is stored"),
+    // What Lumo knows and can use.
+    (
+        "/memory",
+        "",
+        "show what Lumo remembers about you and this project",
+    ),
+    ("/remember", "<note>", "add a note to this project's memory"),
+    ("/skills", "", "skills and prompt templates Lumo can use"),
+    ("/extensions", "", "extensions and the tools they add"),
+    ("/plugins", "", "plugins and what each adds"),
+    (
+        "/mcp",
+        "[add] [name]",
+        "MCP servers: connect Slack, Atlassian, Proton Mail, GitHub… or your own",
+    ),
+    (
+        "/details",
+        "[on | off]",
+        "show every tool call and its output (folded by default; ctrl+o shows them whole)",
+    ),
+    (
+        "/theme",
+        "[light | dark | auto]",
+        "colours for a light or dark terminal, kept for next time (or set LUMO_THEME)",
+    ),
+    (
+        "/sign",
+        "[on | off]",
+        "end Lumo's commits with Co-authored-by: Lumo <lumo@proton.me> (off by default)",
+    ),
+    (
+        "/sound",
+        "[on | off]",
+        "ambient music, key ticks and a chime on ✓ (or set LUMO_SOUND=1)",
+    ),
+    (
+        "/pane",
+        "[name | off]",
+        "show a plugin's side pane (ctrl+t cycles)",
+    ),
+    (
+        "/hunt",
+        "[what to watch or change]",
+        "the background hunt's status; with text, have the agent set it up or change it",
+    ),
+    (
+        "/reload",
+        "",
+        "re-read plugins, hooks, MCP servers and other settings",
+    ),
+    (
+        "/vet",
+        "[fix]",
+        "check config, skills, memory and MCP servers; with fix, have the agent tidy them up",
+    ),
+    // The app itself.
+    ("/clear", "", "clear the screen"),
+    ("/exit", "", "quit (ctrl+c twice, or ctrl+d)"),
+];
+
+/// Built-ins listed after everything else, so quitting sits at the bottom.
+pub const LAST: &[&str] = &["/clear", "/exit"];
+
+/// Built-in commands as rows, in the order they're listed: all but `LAST`, then `extra`, then
+/// `LAST`.
+pub fn ordered(extra: &[Item]) -> Vec<Item> {
+    let builtin = |last: bool| {
+        COMMANDS
+            .iter()
+            .filter(move |(name, ..)| LAST.contains(name) == last)
+            .map(|(name, args, desc)| Item {
+                label: if args.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name} {args}")
+                },
+                detail: desc.to_string(),
+                insert: name.to_string(),
+            })
+    };
+    builtin(false)
+        .chain(extra.iter().cloned())
+        .chain(builtin(true))
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub label: String,
+    pub detail: String,
+    /// Text that replaces the token being completed.
+    pub insert: String,
+}
+
+pub struct Popup {
+    pub items: Vec<Item>,
+    pub selected: usize,
+    /// Byte range of the token in the editor text.
+    pub range: (usize, usize),
+    pub kind: PopupKind,
+    /// The token itself, so a menu can tell an exact match from a prefix.
+    token: String,
+}
+
+impl Popup {
+    pub(crate) fn new(
+        items: Vec<Item>,
+        range: (usize, usize),
+        kind: PopupKind,
+        text: &str,
+    ) -> Self {
+        Self {
+            items,
+            selected: 0,
+            range,
+            kind,
+            token: text[range.0..range.1].to_string(),
+        }
+    }
+
+    /// Whether the menu has anything for its keys to act on. An exact match, or a token that
+    /// matches nothing, is passive: the slot is held so the prompt doesn't move, but Tab and Enter
+    /// belong to the editor again, so Enter runs what the user actually typed rather than inserting
+    /// a signature's arguments.
+    pub fn takes_keys(&self) -> bool {
+        !self.items.is_empty() && !self.exact()
+    }
+
+    /// Whether what's typed is already one whole command.
+    fn exact(&self) -> bool {
+        self.items.len() == 1 && self.items[0].insert == self.token
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PopupKind {
+    File,
+    Command,
+}
+
+/// Workspace paths (respecting .gitignore), scanned in the background and rescanned when stale,
+/// so files created after startup show up.
+#[derive(Clone, Default)]
+pub struct FileIndex {
+    root: Option<PathBuf>,
+    state: Arc<Mutex<IndexState>>,
+}
+
+#[derive(Default)]
+struct IndexState {
+    files: Arc<Vec<String>>,
+    scanned_at: Option<Instant>,
+    scanning: bool,
+    /// A rescan was asked for while one was running: run another once it finishes.
+    again: bool,
+}
+
+/// How old the index may be before typing an `@` mention rescans it.
+const STALE: Duration = Duration::from_secs(5);
+
+impl FileIndex {
+    pub fn spawn(root: PathBuf) -> Self {
+        let idx = Self {
+            root: Some(root),
+            state: Arc::default(),
+        };
+        idx.rescan();
+        idx
+    }
+
+    #[cfg(test)]
+    pub fn from(files: &[&str]) -> Self {
+        let idx = Self::default();
+        idx.state.lock().unwrap().files = Arc::new(files.iter().map(|s| s.to_string()).collect());
+        idx
+    }
+
+    pub fn get(&self) -> Arc<Vec<String>> {
+        self.state
+            .lock()
+            .map_or_else(|_| Arc::default(), |s| s.files.clone())
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    /// Rescan in the background if the last scan is older than `STALE`. The current list stays
+    /// in use until the new one is ready.
+    pub fn refresh_if_stale(&self) {
+        let fresh = self
+            .state
+            .lock()
+            .is_ok_and(|s| s.scanning || s.scanned_at.is_some_and(|t| t.elapsed() < STALE));
+        if !fresh {
+            self.rescan();
+        }
+    }
+
+    /// Rescan in the background now (e.g. after the agent may have written files).
+    pub fn rescan(&self) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        {
+            let Ok(mut s) = self.state.lock() else {
+                return;
+            };
+            if s.scanning {
+                s.again = true;
+                return;
+            }
+            s.scanning = true;
+        }
+        let state = self.state.clone();
+        std::thread::spawn(move || {
+            loop {
+                let files = Arc::new(scan(&root));
+                let Ok(mut s) = state.lock() else {
+                    return;
+                };
+                s.files = files;
+                s.scanned_at = Some(Instant::now());
+                if !std::mem::take(&mut s.again) {
+                    s.scanning = false;
+                    return;
+                }
+            }
+        });
+    }
+}
+
+fn walker(dir: &Path) -> ignore::WalkBuilder {
+    let mut b = ignore::WalkBuilder::new(dir);
+    // Hidden files are listed (ranked last); only git's own directory is skipped.
+    b.hidden(false)
+        // Only apply .gitignore files inside the repo: a parent folder's `*` (e.g. a repo checked
+        // out inside another repo that ignores it) would otherwise hide everything.
+        .require_git(true)
+        .filter_entry(|e| e.file_name() != ".git");
+    b
+}
+
+fn scan(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in walker(root).build().flatten() {
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let mut s = rel.to_string_lossy().replace('\\', "/");
+        if entry.file_type().is_some_and(|t| t.is_dir()) {
+            s.push('/');
+        }
+        out.push(s);
+        if out.len() >= MAX_FILES {
+            break;
+        }
+    }
+    out
+}
+
+/// Whether any segment of `path` starts with a dot.
+fn hidden(path: &str) -> bool {
+    path.starts_with('.') || path.contains("/.")
+}
+
+/// The entries of `dir` (relative to `root`, ending in `/` or empty), read now so they're always
+/// current. None if `dir` isn't a directory inside `root`.
+fn list_dir(root: &Path, dir: &str) -> Option<Vec<String>> {
+    if dir.starts_with(['/', '~']) || dir.split('/').any(|c| c == "..") {
+        return None;
+    }
+    let path = root.join(dir);
+    if !path.is_dir() {
+        return None;
+    }
+    let entries = walker(&path)
+        .max_depth(Some(1))
+        .build()
+        .flatten()
+        .filter(|e| e.depth() == 1)
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if e.file_type().is_some_and(|t| t.is_dir()) {
+                format!("{dir}{name}/")
+            } else {
+                format!("{dir}{name}")
+            }
+        })
+        .collect();
+    Some(entries)
+}
+
+/// Subsequence match of `query` in `cand` (case-insensitive), favouring matches at segment
+/// starts, consecutive runs, the file name, and shorter paths.
+pub fn score(query: &str, cand: &str) -> Option<i64> {
+    if query.is_empty() {
+        return Some(-(cand.len() as i64) - 10 * cand.matches('/').count() as i64);
+    }
+    let q: Vec<char> = query.to_lowercase().chars().collect();
+    let c: Vec<char> = cand.to_lowercase().chars().collect();
+    let name_start = cand.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1);
+    let name_start = cand[..name_start].chars().count();
+    let mut qi = 0;
+    let mut score = 0i64;
+    let mut prev: Option<usize> = None;
+    for (i, ch) in c.iter().enumerate() {
+        if qi < q.len() && *ch == q[qi] {
+            score += 1;
+            if prev == Some(i.wrapping_sub(1)) {
+                score += 5;
+            }
+            if i == 0 || matches!(c[i - 1], '/' | '_' | '-' | '.' | ' ') {
+                score += 8;
+            }
+            if i >= name_start {
+                score += 3;
+            }
+            prev = Some(i);
+            qi += 1;
+        }
+    }
+    if qi < q.len() {
+        return None;
+    }
+    let name: String = c[name_start..].iter().collect();
+    if name.starts_with(&query.to_lowercase()) {
+        score += 25;
+    }
+    Some(score * 10 - c.len() as i64)
+}
+
+fn item(path: &str) -> Item {
+    Item {
+        label: path.to_string(),
+        detail: String::new(),
+        insert: if path.contains(' ') {
+            format!("@\"{path}\"")
+        } else {
+            format!("@{path}")
+        },
+    }
+}
+
+/// Paths for an `@` mention. An empty query lists the workspace root and one with a `/` lists
+/// that directory, read from disk (folders first, then files, hidden ones last); otherwise it's a
+/// fuzzy match over the whole workspace.
+pub fn files(index: &FileIndex, query: &str) -> Vec<Item> {
+    let dir = query
+        .rfind('/')
+        .map(|i| &query[..=i])
+        .or(query.is_empty().then_some(""));
+    if let Some(dir) = dir
+        && let Some(root) = index.root()
+        && let Some(entries) = list_dir(root, dir)
+    {
+        let name = &query[dir.len()..];
+        let show_hidden = name.starts_with('.');
+        let mut hits: Vec<(i64, String)> = entries
+            .into_iter()
+            .filter_map(|e| {
+                let entry = e[dir.len()..].trim_end_matches('/');
+                let s = if name.is_empty() {
+                    i64::from(e.ends_with('/')) * 1000
+                } else {
+                    score(name, entry)?
+                };
+                let penalty = if !show_hidden && entry.starts_with('.') {
+                    2000
+                } else {
+                    0
+                };
+                Some((s - penalty, e))
+            })
+            .collect();
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        return hits.iter().take(MAX_ITEMS).map(|(_, p)| item(p)).collect();
+    }
+    let all = index.get();
+    let show_hidden = query.starts_with('.') || query.contains("/.");
+    let mut hits: Vec<(i64, &String)> = all
+        .iter()
+        .filter_map(|f| {
+            let s = score(query, f)?;
+            let penalty = if !show_hidden && hidden(f) { 2000 } else { 0 };
+            Some((s - penalty, f))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    hits.into_iter()
+        .take(MAX_ITEMS)
+        .map(|(_, f)| item(f))
+        .collect()
+}
+
+/// Commands, in `ordered` order, that start with `prefix`. All of them: the menu windows them to
+/// `MENU_ROWS`, so the count it reports is the number that match, not the number on screen.
+pub fn commands(prefix: &str, extra: &[Item]) -> Vec<Item> {
+    ordered(extra)
+        .into_iter()
+        .filter(|i| i.insert.starts_with(prefix))
+        .collect()
+}
+
+/// Where the menu starts in `items`, and how many it shows, so that `selected` is on screen. The
+/// window runs forward from the selection, so it sits on the window's first row and what comes
+/// next is visible below it.
+///
+/// `rows` is the space the menu has, marker row included; `marker` is whether it will spend one.
+/// Returns at least one item whenever there are items, so a selection is never hidden behind a
+/// `+N more`.
+pub fn window(items: usize, selected: usize, rows: usize, marker: bool) -> (usize, usize) {
+    if items == 0 || rows == 0 {
+        return (0, 0);
+    }
+    let room = if marker {
+        rows.saturating_sub(1).max(1)
+    } else {
+        rows.max(1)
+    };
+    let room = room.min(items);
+    (selected.min(items - room), room)
+}
+
+/// The popup for the token under the cursor, if any.
+pub fn popup(text: &str, cursor: usize, index: &FileIndex, extra: &[Item]) -> Option<Popup> {
+    let before = &text[..cursor];
+    let start = before.rfind(char::is_whitespace).map_or(0, |i| {
+        i + before[i..].chars().next().map_or(1, char::len_utf8)
+    });
+    let end = text[cursor..]
+        .find(char::is_whitespace)
+        .map_or(text.len(), |i| cursor + i);
+    let token = &text[start..cursor];
+    if start == 0 && token.starts_with('/') && !token.starts_with("//") {
+        let items = commands(token, extra);
+        return Some(Popup::new(items, (start, end), PopupKind::Command, text));
+    }
+    let query = token.strip_prefix('@')?;
+    let query = query.trim_start_matches('"');
+    index.refresh_if_stale();
+    let items = files(index, query);
+    Some(Popup::new(items, (start, end), PopupKind::File, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzzy_prefers_file_names_and_segments() {
+        let idx = FileIndex::from(&[
+            "crates/lumo-tui/src/app.rs",
+            "crates/lumo-core/src/agent.rs",
+            "docs/PLAN.md",
+            "crates/lumo-tui/src/markdown.rs",
+            "apps/readme.txt",
+        ]);
+        let labels =
+            |q: &str| -> Vec<String> { files(&idx, q).into_iter().map(|i| i.label).collect() };
+        assert_eq!(labels("app")[0], "crates/lumo-tui/src/app.rs");
+        assert_eq!(labels("agent")[0], "crates/lumo-core/src/agent.rs");
+        assert_eq!(labels("plan"), ["docs/PLAN.md"]);
+        assert_eq!(labels("tuimd")[0], "crates/lumo-tui/src/markdown.rs");
+        assert!(labels("zzz").is_empty());
+    }
+
+    fn wait_for(idx: &FileIndex, path: &str) {
+        for _ in 0..200 {
+            if idx.get().iter().any(|f| f == path) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("{path} never showed up in {:?}", idx.get());
+    }
+
+    fn labels(idx: &FileIndex, q: &str) -> Vec<String> {
+        files(idx, q).into_iter().map(|i| i.label).collect()
+    }
+
+    #[test]
+    fn slash_lists_the_directory_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+        for d in ["src/ui", "src/.cache", "target"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in ["src/main.rs", "src/lib.rs", "src/.env"] {
+            std::fs::write(root.join(f), "").unwrap();
+        }
+        let idx = FileIndex::spawn(root.to_path_buf());
+        wait_for(&idx, "src/main.rs");
+        assert_eq!(
+            labels(&idx, "src/"),
+            [
+                "src/ui/",
+                "src/lib.rs",
+                "src/main.rs",
+                "src/.cache/",
+                "src/.env"
+            ],
+            "folders first, hidden last"
+        );
+        assert_eq!(labels(&idx, "src/ma"), ["src/main.rs"]);
+        assert_eq!(labels(&idx, "src/.e")[0], "src/.env");
+        assert_eq!(
+            labels(&idx, ""),
+            ["src/", ".gitignore"],
+            "the root, like `src/`"
+        );
+        assert!(
+            !labels(&idx, "targ").contains(&"target/".to_string()),
+            "ignored"
+        );
+        assert!(!labels(&idx, ".gi").iter().any(|l| l.starts_with(".git/")));
+        assert_eq!(labels(&idx, ".gi"), [".gitignore"]);
+
+        // New files: listed at once in their folder, and found by fuzzy search after a rescan.
+        std::fs::write(root.join("src/ui/new_view.rs"), "").unwrap();
+        assert_eq!(labels(&idx, "src/ui/"), ["src/ui/new_view.rs"]);
+        idx.rescan();
+        wait_for(&idx, "src/ui/new_view.rs");
+        assert_eq!(labels(&idx, "newview")[0], "src/ui/new_view.rs");
+
+        // A folder outside the workspace or that doesn't exist (a typo) falls back to fuzzy matching.
+        assert!(labels(&idx, "../").is_empty());
+        assert_eq!(labels(&idx, "sr/main")[0], "src/main.rs");
+    }
+
+    #[test]
+    fn parent_gitignore_outside_the_repo_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gitignore"), "*\n").unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/main.rs"), "").unwrap();
+        let mut got = scan(&repo);
+        got.sort();
+        assert_eq!(got, ["src/", "src/main.rs"]);
+    }
+
+    #[test]
+    fn popup_detects_tokens() {
+        let idx = FileIndex::from(&["src/main.rs", "my notes.md"]);
+        let p = popup("look at @ma", 11, &idx, &[]).unwrap();
+        assert_eq!(p.kind, PopupKind::File);
+        assert_eq!(p.range, (8, 11));
+        assert_eq!(p.items[0].insert, "@src/main.rs");
+        assert_eq!(
+            popup("@notes", 6, &idx, &[]).unwrap().items[0].insert,
+            "@\"my notes.md\""
+        );
+        assert!(popup("email me@x", 10, &idx, &[]).is_none());
+        let c = popup("/mo", 3, &idx, &[]).unwrap();
+        assert_eq!(c.kind, PopupKind::Command);
+        assert_eq!(
+            c.items
+                .iter()
+                .map(|i| i.insert.as_str())
+                .collect::<Vec<_>>(),
+            ["/model", "/mode"]
+        );
+        let extra = [Item {
+            label: "/whoami".into(),
+            detail: String::new(),
+            insert: "/whoami".into(),
+        }];
+        let all: Vec<_> = ordered(&extra).into_iter().map(|i| i.insert).collect();
+        assert_eq!(all.first().map(String::as_str), Some("/help"));
+        assert_eq!(
+            &all[all.len() - 3..],
+            ["/whoami", "/clear", "/exit"],
+            "the front end's commands go before clearing and quitting"
+        );
+        // A fully typed command keeps the menu's slot so the prompt doesn't move, but the menu is
+        // passive: Enter runs what is typed rather than inserting the signature's arguments.
+        let exact = popup("/exit", 5, &idx, &[]).expect("slot held");
+        assert_eq!(exact.items.len(), 1);
+        assert!(!exact.takes_keys());
+        // A token that matches nothing holds the slot too, but passively: its keys are the
+        // editor's again, and Enter sends what is typed.
+        let none = popup("/forx", 5, &idx, &[]).expect("slot held");
+        assert!(none.items.is_empty());
+        assert!(!none.takes_keys());
+        assert!(popup("say /mo", 7, &idx, &[]).is_none());
+    }
+
+    #[test]
+    fn the_window_holds_the_selection() {
+        // A six-row slot spending one row on the marker shows five items, and the window runs
+        // forward from the selection, held at the far end of the list.
+        let w = |items, sel| window(items, sel, MENU_ROWS, true);
+        assert_eq!(w(27, 0), (0, 5), "the head of the list leads");
+        assert_eq!(w(27, 4), (4, 5));
+        assert_eq!(w(27, 20), (20, 5), "mid-list it starts at the selection");
+        assert_eq!(w(27, 26), (22, 5), "the last item ends the window");
+        // Six matches in a six-row slot: the marker is reserved, so one is counted as more.
+        assert_eq!(w(6, 0), (0, 5));
+        assert_eq!(w(6, 5), (1, 5), "the last of them still shows");
+        // All six fit, so no row is spent counting nothing.
+        assert_eq!(window(6, 0, MENU_ROWS, false), (0, 6));
+        assert_eq!(
+            window(3, 0, MENU_ROWS, false),
+            (0, 3),
+            "fewer items than rows"
+        );
+        // One row still shows the selection rather than only `+N more`.
+        assert_eq!(window(27, 13, 1, true), (13, 1));
+        assert_eq!(window(0, 0, MENU_ROWS, false), (0, 0), "nothing to show");
+        // Whatever the selection, it lands inside the window, and the window stays in the list.
+        for sel in 0..27 {
+            let (from, shown) = w(27, sel);
+            assert!(shown >= 1, "{sel} got no rows at all");
+            assert!(
+                sel >= from && sel < from + shown,
+                "{sel} fell outside {from}..{}",
+                from + shown
+            );
+            assert!(from + shown <= 27, "{sel}'s window runs past the end");
+        }
+    }
+}

@@ -1,0 +1,55 @@
+[package]
+name = "lumo-cli"
+version.workspace = true
+description = "Lumo Code: a privacy-first coding agent for Proton Lumo"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lumo"
+path = "src/main.rs"
+
+[dependencies]
+futures.workspace = true
+anyhow.workspace = true
+async-imap.workspace = true
+chrono.workspace = true
+base64.workspace = true
+dirs.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+lumo-auth.workspace = true
+lumo-core.workspace = true
+lumo-llm.workspace = true
+lumo-mcp.workspace = true
+lumo-telemetry.workspace = true
+lumo-tools.workspace = true
+lumo-trace.workspace = true
+lumo-tui.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+lettre.workspace = true
+lumo-connectors.workspace = true
+mail-parser.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio-rustls.workspace = true
+# io-std: `lumo acp` speaks on stdin and stdout.
+tokio = { workspace = true, features = ["io-std"] }
+url.workspace = true
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# ShellExecuteW opens sign-in links in the browser.
+windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+lumo-tools = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

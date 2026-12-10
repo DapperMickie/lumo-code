@@ -1,0 +1,19 @@
+---
+source: crates/lumo-tui/src/snapshots.rs
+expression: t.text()
+---
+[Keys]      /help · @ files · ctrl+v image · shift+tab mode · ctrl+c
+exit
+
+
+
+────────────────────────────────────────────────────────────────────────
+› /█
+────────────────────────────────────────────────────────────────────────
+› /help                            keys and commands
+  /model [name]                    list the models, or switch (tab comp…
+  /mode [ask|auto-edit|plan|yolo]  permission mode (shift+tab cycles)
+  /terse [on|off]                  short replies, to save tokens (on by…
+  /privacy [on|off]                mask personal data (emails, cards, k…
+  +29 more
+lumo-lite · ask · 🔒 U2L · ⛓ 0                    shift+tab mode · /help

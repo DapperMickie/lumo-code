@@ -1,0 +1,22 @@
+---
+source: crates/lumo-tui/src/review.rs
+expression: "screen(&mut r, 110, 18)"
+---
+ Review · 2 files · +5 −1 · 0/2 viewed                                                 unified · changes only
+▌· src/main.rs       +2 −1│ src/main.rs modified · 2 edits  (1/2)
+ · NOTES.md          +3 −0│▌@@ -1 +1 @@
+                          │   1   1   fn add(a: i32, b: i32) -> i32 {
+                          │   2     -     a - b
+                          │       2 +     a + b
+                          │   3   3   }
+                          │   4   4
+                          │   5   5   fn main() {
+                          │   6   6       println!("{}", add(1, 2));
+                          │       7 +     println!("done");
+                          │   7   8   }
+                          │
+                          │
+                          │
+                          │
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+j/k move · n/p change · tab file · c comment · v viewed · s split · f full file · R revert · q done

@@ -1,0 +1,32 @@
+[package]
+name = "lumo-core"
+version.workspace = true
+description = "Agent loop, sessions and permissions for Lumo Code"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+dirs.workspace = true
+ed25519-dalek.workspace = true
+futures.workspace = true
+hex.workspace = true
+lumo-llm.workspace = true
+lumo-tools.workspace = true
+lumo-trace.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+lumo-tools = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }

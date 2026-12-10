@@ -1,0 +1,43 @@
+[package]
+name = "lumo-tui"
+version.workspace = true
+description = "Inline terminal interface for Lumo Code"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+hex.workspace = true
+ignore.workspace = true
+crossterm.workspace = true
+futures.workspace = true
+lumo-core.workspace = true
+lumo-llm.workspace = true
+lumo-tools.workspace = true
+pulldown-cmark.workspace = true
+ratatui = { version = "0.30", default-features = false }
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+syntect.workspace = true
+tempfile.workspace = true
+two-face.workspace = true
+tokio = { workspace = true, features = ["net"] }
+unicode-width.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+
+[dev-dependencies]
+lumo-tools = { workspace = true, features = ["test-support"] }
+insta = "1.43"
+spedri = { version = "=0.2.1", registry = "proton" }
+tokio = { workspace = true, features = ["test-util"] }
+vt100 = "0.16"

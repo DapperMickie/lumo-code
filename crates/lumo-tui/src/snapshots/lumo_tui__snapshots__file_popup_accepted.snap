@@ -1,0 +1,17 @@
+---
+source: crates/lumo-tui/src/snapshots.rs
+expression: t.text()
+---
+[Version]   Lumo Code X.Y.Z
+[Model]     lumo-lite · lumo · U2L-encrypted to Lumo
+[Privacy]   off · /privacy on to mask personal data
+[Project]   /work/demo
+[Session]   0f1e2d3c · signed with a1b2c3d4
+[Context]   none yet · /memory /skills /extensions
+[Keys]      /help · @ files · ctrl+v image · shift+tab mode · ctrl+c
+exit
+
+────────────────────────────────────────────────────────────────────────
+› explain @tests/main_test.rs please█
+────────────────────────────────────────────────────────────────────────
+lumo-lite · ask · 🔒 U2L · ⛓ 0                    shift+tab mode · /help

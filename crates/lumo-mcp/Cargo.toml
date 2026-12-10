@@ -1,0 +1,36 @@
+[package]
+name = "lumo-mcp"
+version.workspace = true
+description = "MCP servers as Lumo Code tools: local (stdio) and remote (streamable HTTP, OAuth)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lumo-mcp-test-server"
+path = "src/bin/test_server.rs"
+test = false
+doc = false
+
+[dependencies]
+async-trait = "0.1"
+dirs.workspace = true
+futures.workspace = true
+lumo-connectors.workspace = true
+lumo-core.workspace = true
+lumo-llm.workspace = true
+lumo-tools.workspace = true
+process-wrap = { version = "9.1", features = ["tokio1"] }
+reqwest.workspace = true
+rmcp = { version = "=2.1.0", default-features = false, features = ["base64", "client", "transport-child-process", "transport-streamable-http-client-reqwest", "auth", "reqwest-tls-no-provider"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+rustls.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

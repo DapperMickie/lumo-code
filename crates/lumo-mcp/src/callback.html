@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · Lumo Code</title>
+<style>
+  :root {
+    --page: #0b0a10; --panel: #15131f; --edge: #34305a; --fg: #e7e5f0; --fg-2: #cfcbe0;
+    --muted: #8b8b99; --accent: #8a6cff; --accent-soft: #b9a8ff; --shadow: #000;
+    --h-shadow: #2c1470; --grid: rgba(185, 168, 255, 0.035); --ok: #4cc38a; --err: #ef5b5b;
+    --code-bg: #1d1a2b;
+    --type: "Courier New", Courier, "Nimbus Mono PS", "Liberation Mono", monospace;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --page: #f5f2ff; --panel: #fff; --edge: #2b2545; --fg: #1b1830; --fg-2: #3d3856;
+      --muted: #6b6685; --accent: #6a4cf0; --accent-soft: #5436d6; --shadow: #2b2545;
+      --h-shadow: #d9ceff; --grid: rgba(60, 40, 140, 0.06); --ok: #1a8f5a; --err: #d33636;
+      --code-bg: #ede8ff;
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; padding: 24px;
+    background-color: var(--page);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--fg); font: 16px/1.55 var(--type);
+  }
+  main {
+    display: grid; grid-template-columns: auto 1fr; gap: 36px; align-items: center;
+    max-width: 680px; padding: 34px 38px;
+    background: var(--panel); border: 3px solid var(--edge); box-shadow: 8px 8px 0 var(--shadow);
+  }
+  .cat { width: 168px; image-rendering: pixelated; filter: drop-shadow(6px 6px 0 var(--shadow)); }
+  .cat svg { display: block; width: 100%; height: auto; }
+  .ok .cat { animation: hop 1.6s steps(2) 2; }
+  .err .cat { filter: grayscale(0.7) drop-shadow(6px 6px 0 var(--shadow)); transform: rotate(-8deg); }
+  @keyframes hop { 50% { transform: translateY(-10px); } }
+  .tag {
+    display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px;
+    font: 700 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+  }
+  .led { width: 10px; height: 10px; }
+  .ok .led { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .err .led { background: var(--err); box-shadow: 0 0 8px var(--err); }
+  h1 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 34px); line-height: 1.2; text-shadow: 4px 4px 0 var(--h-shadow); }
+  h1 em { font-style: normal; color: var(--accent-soft); }
+  p { margin: 0 0 10px; color: var(--fg-2); }
+  .why { font: 13px/1.5 var(--mono); background: var(--code-bg); padding: 8px 10px; border-left: 3px solid var(--err); overflow-wrap: anywhere; }
+  .hint { color: var(--muted); font-size: 14px; margin: 16px 0 0; }
+  kbd { font: 13px var(--mono); padding: 1px 6px; border: 2px solid var(--edge); background: var(--code-bg); }
+  @media (max-width: 560px) {
+    main { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 28px 22px; }
+    .cat { width: 128px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .ok .cat { animation: none; } }
+</style>
+<body class="{{STATE}}">
+<main>
+  <div class="cat" aria-hidden="true">{{CAT}}</div>
+  <div>
+    <div class="tag"><span class="led"></span>Lumo Code · MCP sign-in</div>
+    <h1>{{HEADING}}</h1>
+    {{BODY}}
+    <p class="hint">You can close this tab and head back to the terminal.</p>
+  </div>
+</main>
+</body>
+</html>

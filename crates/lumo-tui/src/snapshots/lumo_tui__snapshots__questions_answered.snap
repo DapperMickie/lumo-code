@@ -1,0 +1,21 @@
+---
+source: crates/lumo-tui/src/snapshots.rs
+expression: t.text()
+---
+[Version]   Lumo Code X.Y.Z
+[Model]     lumo-lite · lumo · U2L-encrypted to Lumo
+[Privacy]   off · /privacy on to mask personal data
+[Project]   /work/demo
+[Session]   0f1e2d3c · signed with a1b2c3d4
+[Context]   none yet · /memory /skills /extensions
+[Keys]      /help · @ files · ctrl+v image · shift+tab mode · ctrl+c exit
+
+✓ You answered Lumo's questions:
+  · Which Jira projects should the hunt watch? → LUMO · Lumo web (412 open),
+    only bugs
+  · Alert from which severity? → critical
+
+────────────────────────────────────────────────────────────────────────────────
+› █ask Lumo to do something…
+────────────────────────────────────────────────────────────────────────────────
+lumo-lite · ask · 🔒 U2L · ⛓ 0                            shift+tab mode · /help

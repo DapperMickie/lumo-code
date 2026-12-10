@@ -1,0 +1,11 @@
+/target
+/public
+.demo/
+.idea/
+.lumo/
+.DS_Store
+result
+
+# nix build --out-link symlinks: `result`, the default name
+/result-*
+__pycache__/

@@ -1,0 +1,24 @@
+[package]
+name = "lumo-crypto"
+version.workspace = true
+description = "Lumo client cryptography: U2L request encryption and zero-access storage, compatible with the Lumo web app"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes-kw.workspace = true
+base64.workspace = true
+proton-crypto-account.workspace = true
+proton-crypto-subtle.workspace = true
+rmpv.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+# The sources are kept identical to the monorepo's, so lints are silenced here rather than fixed.
+[lints.clippy]
+needless_borrows_for_generic_args = "allow"

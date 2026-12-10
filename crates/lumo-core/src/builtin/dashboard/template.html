@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API traffic · last 14 days</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vega/5.30.0/vega.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vega-lite/5.20.1/vega-lite.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vega-embed/6.26.0/vega-embed.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@1,500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #FAFAFA;
+    --surface: #FFFFFF;
+    --ink: #1C1340;
+    --ink-dim: #6A6580;
+    --ink-faint: #A49DC0;
+    --hairline: #E6E1F3;
+    --grid: #EDE9F7;
+    --accent: #6D4BFF;
+    --accent-tint: #F3EFFF;
+    --up: #1E9E5E;
+    --down: #D9533A;
+    --warn: #C98A12;
+    --radius: 12px;
+    --font-body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-display: Newsreader, Georgia, serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121019;
+      --surface: #1A1824;
+      --ink: #ECEAF5;
+      --ink-dim: #A9A4BF;
+      --ink-faint: #77718F;
+      --hairline: #2A2639;
+      --grid: #24212F;
+      --accent: #8B6FFF;
+      --accent-tint: #231F36;
+      --up: #3FCB86;
+      --down: #F27A60;
+      --warn: #F2B84B;
+      color-scheme: dark;
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--font-body);
+    font-size: 14px; line-height: 1.5; padding: 40px 28px 72px;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+
+  header { margin-bottom: 28px; }
+  .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; }
+  h1 { font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: 32px; letter-spacing: -.01em; line-height: 1.15; }
+  .sub { color: var(--ink-dim); max-width: 720px; margin-top: 6px; }
+  .meta { color: var(--ink-faint); font-size: 12px; margin-top: 10px; }
+
+  section { margin-bottom: 28px; }
+  h2 { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--hairline); }
+
+  .card { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 18px 20px; min-width: 0; }
+  .card-title { font-size: 13px; font-weight: 600; }
+  .card-caption { font-size: 12px; color: var(--ink-faint); margin: 2px 0 12px; }
+  .chart { width: 100%; }
+  .chart .vega-embed { width: 100%; }
+  .chart .vega-embed summary { display: none; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi { padding: 16px 18px 12px; }
+  .kpi-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-value { font-family: var(--font-display); font-style: italic; font-size: 28px; line-height: 1.1; margin-top: 6px; }
+  .kpi-delta { font-size: 12px; font-weight: 500; margin-top: 6px; }
+  .kpi-note { font-size: 11.5px; color: var(--ink-faint); margin-top: 2px; }
+  .kpi .chart { margin-top: 8px; }
+  .good { color: var(--up); }
+  .bad { color: var(--down); }
+  .neutral { color: var(--ink-faint); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .span-2 { grid-column: span 2; }
+
+  .findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .finding { border-left: 3px solid var(--accent); }
+  .finding.warning { border-left-color: var(--warn); }
+  .finding.critical { border-left-color: var(--down); }
+  .finding p { color: var(--ink-dim); margin-top: 6px; }
+
+  .table-wrap { overflow-x: auto; margin: 0 -20px -18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 20px; text-align: left; white-space: nowrap; }
+  th { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); border-bottom: 1px solid var(--hairline); position: sticky; top: 0; background: var(--surface); }
+  td { border-bottom: 1px solid var(--grid); }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: var(--accent-tint); }
+  .num { text-align: right; }
+  tr.total td { font-weight: 600; border-top: 1px solid var(--hairline); }
+
+  footer { color: var(--ink-faint); font-size: 12px; border-top: 1px solid var(--hairline); padding-top: 14px; }
+  footer li { margin-left: 18px; }
+
+  @media (max-width: 860px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    .span-2 { grid-column: span 1; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow" id="eyebrow"></div>
+    <h1 id="title"></h1>
+    <p class="sub" id="subtitle"></p>
+    <p class="meta" id="meta"></p>
+  </header>
+
+  <section>
+    <h2>At a glance</h2>
+    <div class="kpis" id="kpis"></div>
+  </section>
+
+  <section>
+    <h2>Trend</h2>
+    <div class="card">
+      <div class="card-title">Requests per day</div>
+      <div class="card-caption">Millions · Source: gateway metrics</div>
+      <div class="chart" id="c-trend"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Breakdown</h2>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">Requests by endpoint, last 14 days</div>
+        <div class="card-caption">Thousands · sorted largest first</div>
+        <div class="chart" id="c-by-endpoint"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Change by endpoint</div>
+        <div class="card-caption">% change on the previous 14 days</div>
+        <div class="chart" id="c-change"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="findings-section">
+    <h2>Findings</h2>
+    <div class="findings" id="findings"></div>
+  </section>
+
+  <section>
+    <h2>Detail</h2>
+    <div class="card">
+      <div class="card-title">Requests by endpoint</div>
+      <div class="card-caption">Thousands · previous 14 days vs last 14 days</div>
+      <div class="table-wrap"><table id="table"></table></div>
+    </div>
+  </section>
+
+  <footer id="footer"></footer>
+</div>
+
+<script>
+// Everything the page shows. Replace all of it with the real data; keep the shape.
+const DATA = {
+  eyebrow: "Traffic · Example API",
+  title: "API traffic, last 14 days",
+  subtitle: "Requests per day at the gateway. Traffic grew 8% on the two weeks before, led by search and orders; the error rate has crept up since 6 Nov.",
+  meta: "Source: gateway metrics · 28 Oct – 10 Nov 2026 · generated 10 Nov 2026",
+  kpis: [
+    { label: "Requests", value: "33.5M", delta: "+8.0% vs previous 14 days", tone: "good", spark: [2.41, 2.38, 2.52, 2.6, 2.47, 1.98, 1.91, 2.55, 2.63, 2.71, 2.68, 2.59, 2.06, 2.02] },
+    { label: "p99 latency", value: "212 ms", delta: "−12 ms since 28 Oct", tone: "good", spark: [224, 221, 219, 226, 220, 214, 212, 218, 216, 213, 215, 210, 209, 212] },
+    { label: "Error rate", value: "0.34%", delta: "+0.12 pp since 28 Oct", tone: "bad", spark: [0.22, 0.23, 0.21, 0.24, 0.22, 0.2, 0.21, 0.25, 0.27, 0.31, 0.36, 0.38, 0.35, 0.34] },
+    { label: "Availability", value: "99.97%", delta: "−0.01 pp vs previous 14 days", tone: "neutral" },
+  ],
+  trend: [
+    { day: "2026-10-28", requests: 2.41 }, { day: "2026-10-29", requests: 2.38 }, { day: "2026-10-30", requests: 2.52 },
+    { day: "2026-10-31", requests: 2.6 }, { day: "2026-11-01", requests: 2.47 }, { day: "2026-11-02", requests: 1.98 },
+    { day: "2026-11-03", requests: 1.91 }, { day: "2026-11-04", requests: 2.55 }, { day: "2026-11-05", requests: 2.63 },
+    { day: "2026-11-06", requests: 2.71 }, { day: "2026-11-07", requests: 2.68 }, { day: "2026-11-08", requests: 2.59 },
+    { day: "2026-11-09", requests: 2.06 }, { day: "2026-11-10", requests: 2.02 },
+  ],
+  // Requests in thousands: `start` the previous 14 days, `end` the last 14. They add up to the trend.
+  endpoints: [
+    { name: "/search", start: 10380, end: 11240 }, { name: "/orders", start: 7710, end: 8630 },
+    { name: "/cart", start: 5960, end: 6120 }, { name: "/auth", start: 3910, end: 3980 },
+    { name: "/payments", start: 1720, end: 2150 }, { name: "/users", start: 1010, end: 910 },
+    { name: "Other", start: 330, end: 480 },
+  ],
+  findings: [
+    { level: "info", title: "Payments up a quarter", body: "/payments took 25% more requests than in the two weeks before; it's still 6% of traffic." },
+    { level: "warning", title: "Error rate rising", body: "Above 0.3% every day since 6 Nov, up from about 0.22% the week before." },
+  ],
+  notes: [
+    "Requests are counted at the gateway; health checks are left out.",
+    "Error rate is 5xx responses over all responses, per day.",
+  ],
+};
+
+// The Proton chart theme, from the page's CSS variables, so charts follow light and dark mode.
+function protonTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  const font = "Inter, system-ui, -apple-system, sans-serif";
+  return {
+    background: "transparent",
+    config: {
+      font,
+      padding: { top: 4, right: 4, bottom: 0, left: 0 },
+      title: { font, fontWeight: 600, fontSize: 13, color: v("--ink"), anchor: "start", offset: 6 },
+      axis: {
+        labelFont: font, titleFont: font, labelFontSize: 10.5, titleFontSize: 10.5, titleFontWeight: 500,
+        labelColor: v("--ink-dim"), titleColor: v("--ink-dim"),
+        gridColor: v("--grid"), domainColor: v("--hairline"), tickColor: v("--hairline"),
+        gridDash: [2, 2], labelPadding: 6, ticks: false,
+      },
+      axisY: { grid: true, domain: false },
+      axisX: { grid: false, domain: true },
+      legend: {
+        labelFont: font, titleFont: font, labelFontSize: 11, labelColor: v("--ink-dim"), titleColor: v("--ink"),
+        symbolSize: 80, symbolType: "circle", orient: "top", title: null, padding: 4, columnPadding: 16,
+      },
+      range: {
+        category: ["#6D4BFF", "#34C77B", "#4F8EF7", "#F26B4D", "#C494FF", "#F2B84B", "#A0B4C8"],
+        ramp: ["#F4F1FF", "#D1C7FF", "#9780FF", "#6D4BFF", "#39239B"],
+        heatmap: ["#F4F1FF", "#D1C7FF", "#9780FF", "#6D4BFF", "#39239B"],
+      },
+      line: { color: v("--accent"), strokeWidth: 2.25, interpolate: "monotone" },
+      point: { color: v("--accent"), filled: true, size: 45, strokeWidth: 0 },
+      circle: { color: v("--accent"), opacity: 0.75, strokeWidth: 0 },
+      bar: { color: v("--accent"), cornerRadiusEnd: 3 },
+      area: { color: v("--accent"), opacity: 0.16, line: { color: v("--accent"), strokeWidth: 2.25 } },
+      arc: { padAngle: 0.015, stroke: v("--surface"), strokeWidth: 1.5 },
+      rect: { stroke: v("--surface"), strokeWidth: 0.5 },
+      rule: { color: v("--ink-faint") },
+      text: { color: v("--ink-dim"), font, fontSize: 10.5 },
+      view: { stroke: "transparent", continuousWidth: 400, continuousHeight: 200 },
+      header: { labelFont: font, titleFont: font, labelColor: v("--ink-dim"), titleColor: v("--ink") },
+    },
+  };
+}
+
+const THEME = protonTheme();
+const SCHEMA = "https://vega.github.io/schema/vega-lite/v5.json";
+
+function chart(id, spec) {
+  const config = { ...THEME.config, ...(spec.config || {}) };
+  const full = { $schema: SCHEMA, width: "container", ...spec, background: THEME.background, config };
+  return vegaEmbed(id, full, { actions: false, renderer: "svg" }).catch((e) => {
+    document.querySelector(id).textContent = "This chart couldn't be drawn: " + e.message;
+  });
+}
+
+function el(tag, attrs = {}, text) {
+  const n = document.createElement(tag);
+  for (const [k, val] of Object.entries(attrs)) n.setAttribute(k, val);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function fmt(value, kind) {
+  if (value === null || value === undefined || value === "") return "–";
+  if (typeof value !== "number") return String(value);
+  switch (kind) {
+    case "usd": return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
+    case "usd-compact": return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value);
+    case "pct": return (value > 0 ? "+" : "") + value.toFixed(1) + "%";
+    case "int": return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
+    default: return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+  }
+}
+
+// Header and footer.
+for (const k of ["eyebrow", "title", "subtitle", "meta"]) document.getElementById(k).textContent = DATA[k];
+const footer = document.getElementById("footer");
+if (DATA.notes.length) {
+  const ul = el("ul");
+  for (const n of DATA.notes) ul.appendChild(el("li", {}, n));
+  footer.appendChild(ul);
+} else {
+  footer.remove();
+}
+
+// KPI cards, each with a sparkline when it has one.
+const kpis = document.getElementById("kpis");
+DATA.kpis.forEach((k, i) => {
+  const card = el("div", { class: "card kpi" });
+  card.appendChild(el("div", { class: "kpi-label", title: k.label }, k.label));
+  card.appendChild(el("div", { class: "kpi-value" }, k.value));
+  if (k.delta) card.appendChild(el("div", { class: "kpi-delta " + (k.tone || "neutral") }, k.delta));
+  if (k.note) card.appendChild(el("div", { class: "kpi-note" }, k.note));
+  if (k.spark && k.spark.length > 1) {
+    const id = "spark-" + i;
+    card.appendChild(el("div", { class: "chart", id }));
+    kpis.appendChild(card);
+    const color = k.tone === "bad" ? getComputedStyle(document.documentElement).getPropertyValue("--down").trim() : THEME.config.line.color;
+    chart("#" + id, {
+      height: 34,
+      padding: 0,
+      data: { values: k.spark.map((y, x) => ({ x, y })) },
+      layer: [
+        {
+          mark: { type: "area", color, opacity: 0.12, interpolate: "monotone" },
+          encoding: { y: { field: "y", type: "quantitative", axis: null, scale: { zero: false }, stack: null }, y2: { value: "height" } },
+        },
+        { mark: { type: "line", color, strokeWidth: 1.75, interpolate: "monotone" } },
+      ],
+      encoding: {
+        x: { field: "x", type: "quantitative", axis: null },
+        y: { field: "y", type: "quantitative", axis: null, scale: { zero: false } },
+      },
+    });
+  } else {
+    kpis.appendChild(card);
+  }
+});
+
+// Main trend: area under a line, with a hover rule and tooltip.
+const everyOtherDay = DATA.trend.map((d) => Date.parse(d.day)).filter((_, i) => i % 2 === 0);
+const trendX = { field: "day", type: "temporal", title: null, scale: { type: "utc" }, axis: { format: "%d %b", labelAngle: 0, values: everyOtherDay } };
+const trendY = { field: "requests", type: "quantitative", title: "Requests (millions)", scale: { zero: false }, axis: { format: ",.1f" } };
+chart("#c-trend", {
+  height: 240,
+  data: { values: DATA.trend },
+  layer: [
+    {
+      mark: { type: "area", interpolate: "monotone", line: false, opacity: 1,
+        color: { x1: 1, y1: 1, x2: 1, y2: 0, gradient: "linear",
+          stops: [{ offset: 0, color: "rgba(109,75,255,0.01)" }, { offset: 1, color: "rgba(109,75,255,0.18)" }] } },
+      encoding: { x: trendX, y: { ...trendY, stack: null }, y2: { value: "height" } },
+    },
+    { mark: { type: "line", interpolate: "monotone", point: { size: 28 } }, encoding: { x: trendX, y: trendY } },
+    {
+      params: [{ name: "hover", select: { type: "point", fields: ["day"], nearest: true, on: "pointerover", clear: "pointerout" } }],
+      mark: { type: "rule", strokeDash: [3, 3] },
+      encoding: {
+        x: trendX,
+        opacity: { condition: { param: "hover", empty: false, value: 0.6 }, value: 0 },
+        tooltip: [
+          { field: "day", type: "temporal", timeUnit: "utcyearmonthdate", title: "Day", format: "%a %d %b %Y" },
+          { field: "requests", type: "quantitative", title: "Requests (M)", format: ",.2f" },
+        ],
+      },
+    },
+  ],
+});
+
+// Breakdown: horizontal bars, largest first.
+chart("#c-by-endpoint", {
+  height: { step: 26 },
+  data: { values: DATA.endpoints },
+  mark: { type: "bar", cornerRadiusEnd: 3 },
+  encoding: {
+    y: { field: "name", type: "nominal", sort: "-x", title: null, axis: { domain: false } },
+    x: { field: "end", type: "quantitative", title: "Requests (thousands)", axis: { format: ",.0f", grid: true } },
+    tooltip: [{ field: "name", title: "Endpoint" }, { field: "end", title: "Requests (k)", format: "," }],
+  },
+});
+
+// Change: diverging bars, green up and red down.
+chart("#c-change", {
+  height: { step: 26 },
+  data: { values: DATA.endpoints },
+  transform: [{ calculate: "(datum.end - datum.start) / datum.start * 100", as: "change" }],
+  mark: { type: "bar", cornerRadiusEnd: 3 },
+  encoding: {
+    y: { field: "name", type: "nominal", sort: "-x", title: null, axis: { domain: false } },
+    x: { field: "change", type: "quantitative", title: "Change (%)", axis: { format: "+.0f", grid: true } },
+    color: { condition: { test: "datum.change < 0", value: "#F26B4D" }, value: "#34C77B" },
+    tooltip: [{ field: "name", title: "Endpoint" }, { field: "change", title: "Change (%)", format: "+.1f" }],
+  },
+});
+
+// Findings.
+const findings = document.getElementById("findings");
+if (DATA.findings.length) {
+  for (const f of DATA.findings) {
+    const card = el("div", { class: "card finding " + (f.level || "info") });
+    card.appendChild(el("div", { class: "card-title" }, f.title));
+    card.appendChild(el("p", {}, f.body));
+    findings.appendChild(card);
+  }
+} else {
+  document.getElementById("findings-section").remove();
+}
+
+// Detail table, with a total row.
+const columns = [
+  { key: "name", label: "Endpoint" },
+  { key: "start", label: "Previous 14 days (k)", kind: "num" },
+  { key: "end", label: "Last 14 days (k)", kind: "num" },
+  { key: "change", label: "Change", kind: "pct" },
+  { key: "share", label: "Share of requests", kind: "share" },
+];
+const total = DATA.endpoints.reduce((s, p) => ({ start: s.start + p.start, end: s.end + p.end }), { start: 0, end: 0 });
+const rows = [...DATA.endpoints]
+  .sort((a, b) => b.end - a.end)
+  .map((p) => ({ ...p, change: (p.end - p.start) / p.start * 100, share: p.end / total.end * 100 }));
+const table = document.getElementById("table");
+const head = el("tr");
+for (const c of columns) head.appendChild(el("th", c.kind ? { class: "num" } : {}, c.label));
+table.appendChild(el("thead")).appendChild(head);
+const body = table.appendChild(el("tbody"));
+const cell = (c, r) => {
+  const v = r[c.key];
+  if (c.kind === "pct") return el("td", { class: "num " + (v < 0 ? "bad" : "good") }, fmt(v, "pct"));
+  if (c.kind === "share") return el("td", { class: "num" }, v.toFixed(1) + "%");
+  if (c.kind === "num") return el("td", { class: "num" }, fmt(v));
+  return el("td", {}, fmt(v));
+};
+for (const r of rows) {
+  const tr = el("tr");
+  for (const c of columns) tr.appendChild(cell(c, r));
+  body.appendChild(tr);
+}
+const totalRow = el("tr", { class: "total" });
+const t = { name: "Total", ...total, change: (total.end - total.start) / total.start * 100, share: 100 };
+for (const c of columns) totalRow.appendChild(cell(c, t));
+body.appendChild(totalRow);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+[package]
+name = "lumo-account"
+version.workspace = true
+description = "The Lumo key chain from the account's key secret to its master keys, over a host-provided transport"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures-timer.workspace = true
+jiff.workspace = true
+lumo-crypto.workspace = true
+proton-crypto-account.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

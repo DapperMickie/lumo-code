@@ -1,0 +1,46 @@
+[package]
+name = "lumo-tools"
+version.workspace = true
+description = "Built-in coding tools for Lumo Code (filesystem, bash), named like Lumo Desktop connectors"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# For other crates' tests: lumo_tools::testing, and a lumo_home() that needs a test home.
+test-support = []
+
+[dependencies]
+dirs.workspace = true
+futures.workspace = true
+globset.workspace = true
+hex.workspace = true
+htmd.workspace = true
+ignore.workspace = true
+lumo-llm.workspace = true
+proton-foundation-search = { version = "=3.0.0-pipeline4155", registry = "proton" }
+regex.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+similar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-typescript.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
