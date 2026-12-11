@@ -17,6 +17,7 @@ to install it, sign in, and use it day to day.
 - [Review and verify what the agent did](verify-and-review.md)
 - [Hunting: watch errors and tickets in the background, with alerts](hunt.md)
 - [Use Lumo Code in your editor (ACP)](editors.md)
+- [Use Lumo Code in T3 Code](t3-code.md)
 
 **Make it yours**
 

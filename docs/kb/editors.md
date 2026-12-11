@@ -69,3 +69,5 @@ If you aren't signed in, the editor offers **Sign in with Proton**, which opens 
   The patterns still work. Run `lumo privacy download-model` once to add names and places.
 
 Lumo Code writes its warnings to stderr, which editors keep in the agent's log.
+
+For T3 Code specifically, see [Use Lumo Code in T3 Code](t3-code.md).
